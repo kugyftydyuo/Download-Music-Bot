@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
 import { Api } from 'node-telegram-bot-api';
+import { commands } from '../src/bot/texts.js';
 import { loadConfig } from '../src/config/index.js';
 import { errorCode } from '../src/infrastructure/logger.js';
 
@@ -9,13 +10,8 @@ try {
   const config = loadConfig();
   const api = new Api(config.token, { apiRoot: config.apiRoot, timeoutMs: config.telegramTimeoutMs, maxRetries: 0 });
 
-  await api.setMyCommands({ commands: [
-    { command: 'start', description: 'Начать и выбрать формат' },
-    { command: 'help', description: 'Инструкция и ограничения' },
-    { command: 'cancel', description: 'Отменить задачу' },
-    { command: 'status', description: 'Посмотреть очередь' },
-    { command: 'id', description: 'Узнать свой Telegram user ID' },
-  ] });
+  await api.setMyCommands({ commands: commands('en') });
+  await api.setMyCommands({ language_code: 'ru', commands: commands('ru') });
 
   if (process.argv.includes('--delete-webhook')) {
     // Только по явному флагу оператора. Уже накопленные обновления сохраняем.

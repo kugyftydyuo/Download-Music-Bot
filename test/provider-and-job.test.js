@@ -91,6 +91,29 @@ test('job rechecks subscriptions before download and send, and always cleans up'
   assert.deepEqual(fixture.events, ['check', 'create', 'stop-watch', 'remove']);
 });
 
+test('download uses the current language for processing and for the final keyboard', async () => {
+  let lang = 'en';
+  let sent = false;
+  const fixture = jobFixture({ telegram: {
+    async sendText(id, text) { assert.match(text, /Processing your audio/); lang = 'ru'; },
+    async sendMedia(id, media, signal, keyboard) {
+      assert.equal(keyboard.inline_keyboard[0][0].text, 'Скачать ещё раз');
+      sent = true;
+    },
+  } });
+  const job = { userId: 1, chatId: 1, platform: fixture.platform, kind: 'audio', getLanguage: () => lang };
+  await fixture.service.execute(job, new AbortController().signal);
+  assert(sent);
+});
+
+test('TikTok rejects a minute-long track for a 27-second clip before sending', async () => {
+  const fixture = jobFixture({ converter: { async convert() { return { duration: 60.02 }; } } });
+  const platform = { id: 'tiktok', async download() { return { duration: 27 }; } };
+  const job = { userId: 1, chatId: 1, platform, kind: 'audio', url: 'x' };
+  await assert.rejects(fixture.service.execute(job, new AbortController().signal), { code: 'FORMAT_UNAVAILABLE' });
+  assert.deepEqual(fixture.events, ['check', 'create', 'stop-watch', 'remove']);
+});
+
 test('job times out stalled work and still releases temporary storage', async () => {
   const fixture = jobFixture({ config: { jobTimeoutMs: 30 } });
   fixture.platform.download = ({ signal }) => new Promise((_resolve, reject) => {

@@ -14,6 +14,7 @@ const formats = [
   { format_id: 'h265', ext: 'mp4', vcodec: 'h265', acodec: 'aac', width: 720, height: 1280, filesize: 1000 },
   { format_id: 'large', ext: 'mp4', vcodec: 'h264', acodec: 'aac', width: 720, height: 1280, filesize: 90_000_000 },
   { format_id: 'small', ext: 'mp4', vcodec: 'h264', acodec: 'aac', width: 576, height: 1024, filesize: 10000 },
+  { format_id: 'audio', ext: 'm4a', vcodec: 'none', acodec: 'aac', filesize: 500 },
 ];
 const metadata = { extractor_key: 'TikTok', webpage_url: videoUrl, duration: 10, title: 'TikTok test', formats };
 
@@ -46,6 +47,11 @@ test('TikTok chooses compatible portrait video within byte budget', () => {
   assert.throws(() => selectTiktokVideo([formats[1]], config, 10), { code: 'TOO_LARGE' });
 });
 
+test('TikTok MP3 can use HEVC when no compatible MP4 fits, but never standalone music', () => {
+  assert.equal(selectTiktokVideo([formats[0], formats[3]], config, 10, 'audio'), 'h265');
+  assert.throws(() => selectTiktokVideo([formats[3]], config, 10, 'audio'), { code: 'FORMAT_UNAVAILABLE' });
+});
+
 for (const kind of ['video', 'audio']) {
   test(`TikTok ${kind} download resolves short link and isolates YouTube auth`, async (t) => {
     await mkdir('work', { recursive: true });
@@ -59,7 +65,7 @@ for (const kind of ['video', 'audio']) {
       assert.equal(args[args.indexOf('--use-extractors') + 1], 'tiktok$,vm[.]tiktok$');
       if (args.includes('--dump-single-json')) return { stdout: JSON.stringify(metadata) };
       assert.equal(args.at(-1), videoUrl);
-      assert.equal(args[args.indexOf('--format') + 1], kind === 'video' ? 'small' : 'bestaudio/best');
+      assert.equal(args[args.indexOf('--format') + 1], 'small');
       const source = path.join(directory, 'source.mp4');
       await writeFile(source, 'synthetic media');
       return { stdout: source };
@@ -67,6 +73,7 @@ for (const kind of ['video', 'audio']) {
     const media = await provider.download({ url: 'https://vm.tiktok.com/ABC123/', kind, directory });
     assert.equal(media.duration, 10);
     assert.equal(media.title, 'TikTok test');
+    assert.equal(media.format, 'small');
     assert.equal(calls.length, 2);
     assert.equal(calls[0].at(-1), 'https://vm.tiktok.com/ABC123/');
   });

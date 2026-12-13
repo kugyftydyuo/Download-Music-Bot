@@ -17,7 +17,8 @@ export function validateChannels(input) {
       throw new Error('Ссылка канала должна начинаться с https://t.me/');
     }
 
-    return Object.freeze({ id, title: String(channel.title || id).slice(0, 60), url: url.href });
+    const title = String(channel.title || id).slice(0, 60);
+    return Object.freeze({ id, title, titleEn: String(channel.titleEn || title).slice(0, 60), url: url.href });
   });
 
   if (new Set(channels.map((c) => c.id.toLowerCase())).size !== channels.length) {

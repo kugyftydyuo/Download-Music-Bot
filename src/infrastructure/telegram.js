@@ -27,6 +27,9 @@ export class TelegramGateway {
   }
 
   getMe() { return this.call(() => this.api.getMe()); }
+  setChatCommands(chatId, commands) {
+    return this.call(() => this.api.setMyCommands({ scope: { type: 'chat', chat_id: chatId }, commands }));
+  }
   getChat(id) { return this.call(() => this.api.getChat({ chat_id: id })); }
   getChatMember(id, userId) { return this.call(() => this.api.getChatMember({ chat_id: id, user_id: userId })); }
 

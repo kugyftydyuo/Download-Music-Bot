@@ -17,19 +17,26 @@ function classify(error) {
 }
 
 /** TikTok выдаёт готовые MP4: выбираем совместимые дорожки без перекодирования. */
-export function selectTiktokVideo(formats, config, duration) {
-  const candidates = formats.filter((f) => /^[\w.-]+$/.test(String(f.format_id)) && f.ext === 'mp4' &&
-    /^(?:h264|avc1)/.test(f.vcodec ?? '') && /^(?:aac|mp4a)/.test(f.acodec ?? '') &&
-    f.has_drm !== true && Number(f.width) > 0 && Number(f.height) > 0 &&
+export function selectTiktokVideo(formats, config, duration, kind = 'video') {
+  const videos = formats.filter((f) => f.format_id != null && /^[\w.-]+$/.test(String(f.format_id)) && f.ext === 'mp4' &&
+    /^(?:aac|mp4a)/.test(f.acodec ?? '') && f.has_drm !== true && Number(f.width) > 0 && Number(f.height) > 0);
+  const candidates = videos.filter((f) => /^(?:h264|avc1)/.test(f.vcodec ?? '') &&
     Math.min(f.width, f.height) <= config.maxVideoHeight)
     .sort((a, b) => b.width * b.height - a.width * a.height || (b.tbr || 0) - (a.tbr || 0));
-  if (!candidates.length) throw new AppError('FORMAT_UNAVAILABLE');
   const estimate = (f) => Number(f.filesize || f.filesize_approx) || Number(f.tbr || 0) * 1000 / 8 * duration;
   const fitting = candidates.find((f) => estimate(f) > 0 && estimate(f) <= config.maxUploadBytes * 0.9);
   const unknown = candidates.filter((f) => !estimate(f)).at(-1);
-  const chosen = fitting ?? unknown;
-  if (!chosen) throw new AppError('TOO_LARGE');
-  return String(chosen.format_id);
+  // Для MP3 в первую очередь берём ровно тот же файл, что и для кнопки MP4.
+  if (fitting || unknown) return String((fitting ?? unknown).format_id);
+  // Если отправить видео нельзя, FFmpeg всё ещё может извлечь звук из другого MP4.
+  if (kind === 'audio') {
+    const alternatives = videos.filter((f) => f.vcodec && f.vcodec !== 'none');
+    if (!alternatives.length) throw new AppError('FORMAT_UNAVAILABLE');
+    const fallback = alternatives.filter((f) => estimate(f) > 0 && estimate(f) <= config.maxUploadBytes * 2)
+      .sort((a, b) => estimate(a) - estimate(b))[0] ?? alternatives.find((f) => !estimate(f));
+    if (fallback) return String(fallback.format_id);
+  } else if (!candidates.length) throw new AppError('FORMAT_UNAVAILABLE');
+  throw new AppError('TOO_LARGE');
 }
 
 export class TiktokProvider {
@@ -72,7 +79,7 @@ export class TiktokProvider {
     // Повторно скачиваем уже проверенный ролик, не раскрывая короткую ссылку дважды.
     const videoUrl = this.normalize(new URL(info.webpage_url));
     if (!/^https:\/\/www\.tiktok\.com\/@[\w.-]+\/video\/\d+$/.test(videoUrl)) throw new AppError('TIKTOK_UNSUPPORTED');
-    const format = kind === 'video' ? selectTiktokVideo(info.formats ?? [], this.config, duration) : 'bestaudio/best';
+    const format = selectTiktokVideo(info.formats ?? [], this.config, duration, kind);
     if (kind === 'audio' && duration * 192000 / 8 * 1.05 > this.config.maxUploadBytes) throw new AppError('TOO_LARGE');
     const maxBytes = Math.min(this.config.maxUploadBytes * 2, Math.floor(this.config.maxJobDiskBytes / 2));
     const result = await this.#invoke([
@@ -89,6 +96,6 @@ export class TiktokProvider {
     const details = await stat(resolved);
     if (!details.isFile() || !details.size) throw new AppError('DOWNLOAD_FAILED');
     if (details.size > maxBytes || (kind === 'video' && details.size > this.config.maxUploadBytes)) throw new AppError('TOO_LARGE');
-    return { path: resolved, title: String(info.title || 'TikTok').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 200), duration };
+    return { path: resolved, title: String(info.title || 'TikTok').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 200), duration, format };
   }
 }

@@ -1,14 +1,14 @@
 import { AppError, throwIfAborted } from '../core/errors.js';
 import { errorCode } from '../infrastructure/logger.js';
-import {downloadAgainKeyboard} from "../bot/keyboards.js";
-import {emojis} from "../../config/emojis.js";
+import { downloadAgainKeyboard } from '../bot/keyboards.js';
+import { texts } from '../bot/texts.js';
 
 export class DownloadJobService {
   constructor({ config, subscriptions, storage, converter, telegram, logger }) {
     Object.assign(this, { config, subscriptions, storage, converter, telegram, logger });
   }
 
-  async execute({ userId, chatId, platform, url, kind }, parentSignal) {
+  async execute({ userId, chatId, platform, url, kind, getLanguage = () => 'ru' }, parentSignal) {
     const deadline = new AbortController();
     const resources = new AbortController();
     const signal = AbortSignal.any([parentSignal, deadline.signal, resources.signal]);
@@ -26,17 +26,22 @@ export class DownloadJobService {
       directory = await this.storage.create();
       stopWatch = this.storage.watch(directory, resources);
 
-      await this.telegram.sendText(chatId, `<tg-emoji emoji-id=${emojis.loading3}>👍</tg-emoji> Начинаю обработку ${kind === 'video' ? 'видео' : 'аудио'}…`, {parse_mode: 'HTML'}, signal);
-      //<tg-emoji emoji-id=${emojis.loading3}>👍</tg-emoji>
+      await this.telegram.sendText(chatId, texts[getLanguage()].processing(kind), { parse_mode: 'HTML' }, signal);
       const source = await platform.download({ url, kind, directory, signal });
       const media = await this.converter.convert(source, kind, directory, signal);
+      // TikTok округляет длительность ролика до секунд. Оставляем запас на округление и кодирование.
+      if (platform.id === 'tiktok' && kind === 'audio' && Math.abs(media.duration - source.duration) > 2) {
+        throw new AppError('FORMAT_UNAVAILABLE');
+      }
 
       await this.subscriptions.assertAccess(userId, { fresh: true });
 
       throwIfAborted(signal);
 
-      await this.telegram.sendMedia(chatId, media, signal, downloadAgainKeyboard);
-      this.logger.info('job_completed', { platform: platform.id, kind, bytes: media.size });
+      await this.telegram.sendMedia(chatId, media, signal, downloadAgainKeyboard(getLanguage()));
+      this.logger.info('job_completed', {
+        platform: platform.id, kind, bytes: media.size, sourceFormat: source.format, duration: media.duration,
+      });
     } catch (error) {
       throwIfAborted(signal);
 

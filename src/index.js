@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import { setTimeout as delay } from 'node:timers/promises';
 import { Bot } from 'node-telegram-bot-api';
 import { loadConfig } from './config/index.js';
 import { JobQueue } from './core/job-queue.js';
@@ -7,6 +8,7 @@ import { TelegramGateway } from './infrastructure/telegram.js';
 import { TempStorage } from './infrastructure/temp-storage.js';
 import { checkDependencies } from './infrastructure/dependencies.js';
 import { ChannelStore } from './services/channels.js';
+import { LanguageStore } from './services/languages.js';
 import { SubscriptionService, verifyBotChannels } from './services/subscriptions.js';
 import { MediaConverter } from './services/media-converter.js';
 import { DownloadJobService } from './services/download-job.js';
@@ -44,6 +46,21 @@ async function shutdown(exitCode = 0) {
   process.exit(exitCode);
 }
 
+async function startupRequest(method, request) {
+  for (let attempt = 1; ; attempt++) {
+    try { return await request(); }
+    catch (error) {
+      if (error.code !== 'EFETCH') throw error;
+      const cause = error.cause?.cause?.code ?? error.cause?.code;
+      const code = /^[A-Z][A-Z0-9_]{1,64}$/.test(cause) ? cause : 'EFETCH';
+      const retry = attempt < 3 && ['UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'EAI_AGAIN'].includes(code);
+      logger.warn('telegram_connection_failed', { method, code, attempt, retry });
+      if (!retry) throw error;
+      await delay(2000 * attempt);
+    }
+  }
+}
+
 async function main() {
   const config = loadConfig();
   const dependencies = await checkDependencies(config);
@@ -55,6 +72,8 @@ async function main() {
 
   await storage.init();
   await storage.assertFree({ reserveJob: true });
+  const languages = new LanguageStore('./data/languages.json');
+  await languages.load();
 
   bot = new Bot(config.token, {
     apiRoot: config.apiRoot, timeoutMs: config.telegramTimeoutMs,
@@ -65,8 +84,8 @@ async function main() {
 
   telegram = new TelegramGateway(bot.api);
 
-  const me = await telegram.getMe();
-  const webhook = await telegram.call(() => bot.api.getWebhookInfo());
+  const me = await startupRequest('getMe', () => telegram.getMe());
+  const webhook = await startupRequest('getWebhookInfo', () => telegram.call(() => bot.api.getWebhookInfo()));
 
   if (webhook.url) throw new Error('У бота настроен webhook. Удалите его перед запуском в режиме polling. См. README.');
 
@@ -87,7 +106,7 @@ async function main() {
   // Composition root: подключение новой платформы не меняет обработчики и очередь.
   const registry = new PlatformRegistry([new YoutubeProvider(config), new TiktokProvider(config)]);
 
-  handlers = registerHandlers({ bot, telegram, config, channels, subscriptions, queue, registry, jobs, logger });
+  handlers = registerHandlers({ bot, telegram, config, channels, subscriptions, queue, registry, jobs, logger, languages });
 
   bot.catch((error) => { logger.warn('middleware_failed', { code: errorCode(error) }); });
 

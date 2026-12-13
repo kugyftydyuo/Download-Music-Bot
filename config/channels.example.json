@@ -2,6 +2,7 @@
   {
     "id": "@your_channel",
     "title": "Наш канал",
+    "titleEn": "Our channel",
     "url": "https://t.me/your_channel"
   }
 ]
