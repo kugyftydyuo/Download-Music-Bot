@@ -45,6 +45,11 @@ export class TelegramGateway {
     return this.call(async () => {
       throwIfAborted(signal);
       // fromPath открывает поток с диска. Весь файл в память не загружается.
+      if (media.kind === 'photo') {
+        const photo = await fromPath(media.path, { filename: 'photo.jpg', contentType: 'image/jpeg' });
+        return this.api.sendPhoto({ chat_id: chatId, photo, reply_markup: keyboard }, signal);
+      }
+
       const file = await fromPath(media.path, {
         filename: media.kind === 'video' ? 'video.mp4' : 'audio.mp3',
         contentType: media.kind === 'video' ? 'video/mp4' : 'audio/mpeg',

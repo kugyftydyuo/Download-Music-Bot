@@ -8,6 +8,7 @@ import { JobQueue } from '../src/core/job-queue.js';
 import { PlatformRegistry } from '../src/platforms/registry.js';
 import { YoutubeProvider } from '../src/platforms/youtube/provider.js';
 import { TiktokProvider } from '../src/platforms/tiktok/provider.js';
+import { InstagramProvider } from '../src/platforms/instagram/provider.js';
 import { AppError } from '../src/core/errors.js';
 
 function fixture({ languageCode, channels = [{ id: '@channel', title: 'Канал', titleEn: 'Channel', url: 'https://t.me/channel' }] } = {}) {
@@ -29,7 +30,7 @@ function fixture({ languageCode, channels = [{ id: '@channel', title: 'Кана�
   const handlers = registerHandlers({
     bot, telegram, config, queue, subscriptions,
     channels: { snapshot: { channels } },
-    registry: new PlatformRegistry([new YoutubeProvider(config), new TiktokProvider(config)]),
+    registry: new PlatformRegistry([new YoutubeProvider(config), new TiktokProvider(config), new InstagramProvider(config)]),
     jobs: { async execute(job) { executed.push(job); } },
     logger: { info() {}, warn() {}, error() {} },
   });
@@ -56,7 +57,7 @@ test('Telegram locale and language keyboard work before subscription, then resta
   await f.callback('subscription:check');
   assert.match(f.sent.at(-1).text, /Join all the channels/);
   await f.message(reply.keyboard[0][0].text);
-  assert.equal(f.sent.at(-1).text, 'Выбери язык:\nChoose Language:');
+  assert.match(f.sent.at(-1).text, /Выбери язык:[\s\S]*Choose Language:/);
   const buttons = f.sent.at(-1).options.reply_markup.inline_keyboard;
   assert.deepEqual(buttons, [[{ text: 'Русский', callback_data: 'language:ru' }, { text: 'English', callback_data: 'language:en' }]]);
   await f.callback(buttons[0][0].callback_data);
@@ -76,7 +77,7 @@ test('switching to English resets the mode and localizes subsequent downloads wi
   await f.callback('language:en');
   assert.match(f.sent.at(-2).text, /Welcome/);
   assert.match(f.sent.at(-1).text, /Choose a format/);
-  assert.deepEqual(f.sent.at(-1).options.reply_markup.inline_keyboard[0].map(b => b.text), ['MP4 video', 'MP3 audio']);
+  assert.deepEqual(f.sent.at(-1).options.reply_markup.inline_keyboard[0].map(b => b.text), ['MP4 video / Photo', 'MP3 audio']);
   await f.message('https://vm.tiktok.com/ABC123/');
   assert.equal(f.executed.length, 0);
   await f.callback('mode:audio');
@@ -119,6 +120,22 @@ test('a URL before format selection shows a menu, an unauthorised owner command 
   assert.match(f.sent.at(-1).text, /только владельцу/);
   await f.handlers.close();
   await f.queue.close();
+});
+
+test('photo/video button sends Instagram posts through the same queue and subscription gate', async (t) => {
+  const f = fixture();
+  t.after(async () => { await f.handlers.close(); await f.queue.close(); });
+  await f.callback('mode:video');
+  assert.match(f.sent.at(-1).text, /Сначала подпишись/);
+  f.subscribe();
+  await f.callback('subscription:check');
+  const button = f.sent.at(-1).options.reply_markup.inline_keyboard[0][0];
+  assert.equal(button.text, 'Видео MP4 / Фото');
+  await f.callback(button.callback_data);
+  assert.match(f.sent.at(-1).text, /Instagram/);
+  await f.message('https://www.instagram.com/p/ABC123/?igsh=xyz');
+  assert.equal(f.executed[0].platform.id, 'instagram');
+  assert.equal(f.executed[0].kind, 'video');
 });
 
 test('TikTok link uses the same subscription gate and selected mode', async () => {

@@ -27,21 +27,27 @@ export class DownloadJobService {
       stopWatch = this.storage.watch(directory, resources);
 
       await this.telegram.sendText(chatId, texts[getLanguage()].processing(kind), { parse_mode: 'HTML' }, signal);
-      const source = await platform.download({ url, kind, directory, signal });
-      const media = await this.converter.convert(source, kind, directory, signal);
-      // TikTok округляет длительность ролика до секунд. Оставляем запас на округление и кодирование.
-      if (platform.id === 'tiktok' && kind === 'audio' && Math.abs(media.duration - source.duration) > 2) {
-        throw new AppError('FORMAT_UNAVAILABLE');
+      const post = await platform.download({ url, kind, directory, signal });
+      const items = post.items ?? [() => post];
+      let bytes = 0;
+      let details;
+      for (const [index, load] of items.entries()) {
+        throwIfAborted(signal);
+        const source = await load();
+        const outputKind = source.kind === 'photo' ? 'photo' : kind;
+        const media = await this.converter.convert(source, outputKind, directory, signal);
+        // TikTok округляет длительность ролика до секунд. Оставляем запас на округление и кодирование.
+        if (platform.id === 'tiktok' && kind === 'audio' && Math.abs(media.duration - source.duration) > 2) {
+          throw new AppError('FORMAT_UNAVAILABLE');
+        }
+        await this.subscriptions.assertAccess(userId, { fresh: true });
+        throwIfAborted(signal);
+        const keyboard = index === items.length - 1 ? downloadAgainKeyboard(getLanguage()) : undefined;
+        await this.telegram.sendMedia(chatId, media, signal, keyboard);
+        bytes += media.size;
+        if (items.length === 1) details = { kind: outputKind, sourceFormat: source.format, duration: media.duration };
       }
-
-      await this.subscriptions.assertAccess(userId, { fresh: true });
-
-      throwIfAborted(signal);
-
-      await this.telegram.sendMedia(chatId, media, signal, downloadAgainKeyboard(getLanguage()));
-      this.logger.info('job_completed', {
-        platform: platform.id, kind, bytes: media.size, sourceFormat: source.format, duration: media.duration,
-      });
+      this.logger.info('job_completed', { platform: platform.id, kind, bytes, count: items.length, ...details });
     } catch (error) {
       throwIfAborted(signal);
 

@@ -2,6 +2,7 @@ import path from 'node:path';
 import { realpath, stat } from 'node:fs/promises';
 import { AppError, throwIfAborted } from '../../core/errors.js';
 import { runProcess } from '../../infrastructure/process-runner.js';
+import { preparePost } from '../public-post.js';
 
 const hosts = new Set(['tiktok.com', 'www.tiktok.com', 'vm.tiktok.com', 'vt.tiktok.com']);
 
@@ -41,15 +42,19 @@ export function selectTiktokVideo(formats, config, duration, kind = 'video') {
 
 export class TiktokProvider {
   id = 'tiktok';
-  constructor(config, run = runProcess) { this.config = config; this.run = run; }
+  constructor(config, run = runProcess, fetcher = fetch) {
+    this.config = config;
+    this.run = run;
+    this.fetcher = fetcher;
+  }
   supports(url) { return hosts.has(url.hostname.toLowerCase()); }
   normalize(url) {
     if (!this.supports(url) || url.protocol !== 'https:' || url.username || url.password || url.port) throw new AppError('INVALID_URL');
     const short = /^\/([A-Za-z0-9]+)\/?$/.exec(url.pathname);
     if (['vm.tiktok.com', 'vt.tiktok.com'].includes(url.hostname) && short) return `https://${url.hostname}/${short[1]}/`;
     if (['tiktok.com', 'www.tiktok.com'].includes(url.hostname)) {
-      const video = /^\/@([\w.-]+)\/video\/(\d{10,25})\/?$/.exec(url.pathname);
-      if (video) return `https://www.tiktok.com/@${video[1]}/video/${video[2]}`;
+      const post = /^\/@([\w.-]+)\/(video|photo)\/(\d{10,25})\/?$/.exec(url.pathname);
+      if (post) return 'https://www.tiktok.com/@' + post[1] + '/' + post[2] + '/' + post[3];
       const share = /^\/t\/([A-Za-z0-9]+)\/?$/.exec(url.pathname);
       if (share) return `https://www.tiktok.com/t/${share[1]}/`;
     }
@@ -57,8 +62,41 @@ export class TiktokProvider {
   }
   async #invoke(args, signal) {
     try { return await this.run(this.config.ytDlpPath, args, { signal, timeoutMs: this.config.processTimeoutMs }); }
-    catch (error) { throw classify(error); }
+    catch (error) {
+      // TikTokVM уже раскрыл короткую ссылку, но yt-dlp не распознаёт путь /photo/.
+      if (error.code === 'PROCESS_FAILED' && args.includes('--dump-single-json')) {
+        const photo = error.diagnostic?.match(/(?:No suitable extractor found for URL|Unsupported URL:) (https:\/\/(?:www\.)?tiktok\.com\/@[\w.-]+\/photo\/\d{10,25})(?=[/?#\s]|$)/i);
+        if (photo) return { photoUrl: this.normalize(new URL(photo[1])) };
+      }
+      throw classify(error);
+    }
   }
+  async #photos(canonical, kind, directory, signal, base) {
+    const options = {
+      config: this.config, fetcher: this.fetcher, kind, directory, signal, title: 'TikTok',
+      domains: ['tiktokcdn.com', 'tiktokcdn-us.com', 'tiktokcdn-eu.com', 'tiktokv.com', 'ibytedtos.com'],
+    };
+    // В форматах yt-dlp у слайдов только музыка. Читаем HTML из его вывода в памяти,
+    // без записи страниц, служебных данных и подписанных URL в файлы или логи.
+    const { stdout } = await this.#invoke([...base, '--dump-pages', '--skip-download', '--',
+      canonical.replace('/photo/', '/video/')], signal);
+    let post;
+    for (const line of stdout.split(/\r?\n/)) {
+      if (line.length < 100 || !/^[\w+/]+=*$/.test(line)) continue;
+      const html = Buffer.from(line, 'base64').toString('utf8');
+      const raw = html.match(/<script\b[^>]*\bid="__UNIVERSAL_DATA_FOR_REHYDRATION__"[^>]*>([\s\S]*?)<\/script>/)?.[1];
+      if (!raw) continue;
+      try { post = JSON.parse(raw).__DEFAULT_SCOPE__?.['webapp.video-detail']?.itemInfo?.itemStruct; }
+      catch { continue; }
+      if (post) break;
+    }
+    if (!post) throw new AppError('TIKTOK_UNAVAILABLE');
+    if (String(post.id) !== canonical.split('/').at(-1)) throw new AppError('MEDIA_UNAVAILABLE');
+    const images = post.imagePost?.images;
+    if (!Array.isArray(images) || !images.length) throw new AppError('TIKTOK_UNSUPPORTED');
+    return preparePost(images.map(image => ({ kind: 'photo', urls: image.imageURL?.urlList ?? [] })), options);
+  }
+
   async download({ url, kind, directory, signal }) {
     if (!['audio', 'video'].includes(kind)) throw new AppError('PROCESS_FAILED');
     const canonical = this.normalize(new URL(url));
@@ -68,16 +106,22 @@ export class TiktokProvider {
       '--use-extractors', 'tiktok$,vm[.]tiktok$', '--socket-timeout', '20', '--retries', '2', '--extractor-retries', '2',
       '--fragment-retries', '2', '--abort-on-unavailable-fragments', '--concurrent-fragments', '1',
     ];
+    if (canonical.includes('/photo/')) return this.#photos(canonical, kind, directory, signal, base);
     const metadata = await this.#invoke([...base, '--dump-single-json', '--skip-download', '--', canonical], signal);
+    if (metadata.photoUrl) return this.#photos(metadata.photoUrl, kind, directory, signal, base);
     let info;
     try { info = JSON.parse(metadata.stdout); } catch { throw new AppError('DOWNLOAD_FAILED'); }
     if (info._type === 'playlist' || info.extractor_key !== 'TikTok') throw new AppError('TIKTOK_UNSUPPORTED');
     if (info.is_live || ['is_live', 'is_upcoming'].includes(info.live_status)) throw new AppError('LIVE_UNSUPPORTED');
+    const videoUrl = this.normalize(new URL(info.webpage_url));
+    const audioOnly = info.formats?.length && info.formats.every(format => format.vcodec === 'none');
+    if (videoUrl.includes('/photo/') || (videoUrl.includes('/video/') && audioOnly)) {
+      return this.#photos(videoUrl, kind, directory, signal, base);
+    }
     const duration = Number(info.duration);
     if (!Number.isFinite(duration) || duration <= 0) throw new AppError('TIKTOK_UNSUPPORTED');
     if (duration > this.config.maxDuration) throw new AppError('TOO_LONG');
     // Повторно скачиваем уже проверенный ролик, не раскрывая короткую ссылку дважды.
-    const videoUrl = this.normalize(new URL(info.webpage_url));
     if (!/^https:\/\/www\.tiktok\.com\/@[\w.-]+\/video\/\d+$/.test(videoUrl)) throw new AppError('TIKTOK_UNSUPPORTED');
     const format = selectTiktokVideo(info.formats ?? [], this.config, duration, kind);
     if (kind === 'audio' && duration * 192000 / 8 * 1.05 > this.config.maxUploadBytes) throw new AppError('TOO_LARGE');

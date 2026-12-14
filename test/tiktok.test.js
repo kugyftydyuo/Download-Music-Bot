@@ -26,6 +26,7 @@ test('registry dispatches TikTok and keeps YouTube routing', () => {
     ['https://vm.tiktok.com/ZN8yj9kn2/?x=1', 'https://vm.tiktok.com/ZN8yj9kn2/'],
     ['https://vt.tiktok.com/ABC123', 'https://vt.tiktok.com/ABC123/'],
     ['https://www.tiktok.com/t/ABC123/?x=1', 'https://www.tiktok.com/t/ABC123/'],
+    ['https://www.tiktok.com/@example/photo/7669754870378859783?x=1', 'https://www.tiktok.com/@example/photo/7669754870378859783'],
   ]) {
     const resolved = registry.resolve(input);
     assert.equal(resolved.platform.id, 'tiktok');
@@ -36,7 +37,7 @@ test('registry dispatches TikTok and keeps YouTube routing', () => {
     'https://tiktok.com.evil.test/@example/video/7669754870378859783',
     'https://user:pass@vm.tiktok.com/ABC', 'https://vm.tiktok.com:8080/ABC',
     'https://www.tiktok.com/@example', 'https://www.tiktok.com/@example/live',
-    'https://www.tiktok.com/@example/photo/7669754870378859783',
+    'https://www.tiktok.com/@example/photo/not-an-id',
     'https://vm.tiktok.com/redirect/evil', 'https://www.tiktok.com/music/title-7669754870378859783',
   ]) assert.throws(() => registry.resolve(url));
 });

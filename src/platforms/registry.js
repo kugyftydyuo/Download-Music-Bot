@@ -5,7 +5,8 @@ import { AppError } from '../core/errors.js';
  * id: string
  * supports(url: URL): boolean
  * normalize(url: URL): string — валидирует и возвращает безопасную каноническую ссылку
- * download({ url, kind, directory, signal }): Promise<{ path, title, duration }>
+ * download({ url, kind, directory, signal }) возвращает исходник { path, title, duration }
+ * или { items } со списком функций загрузки. Следующий файл загружается после отправки предыдущего.
  *
  * Платформа отвечает за получение исходника. Очередь, подписки, FFmpeg и Telegram
  * от платформы не зависят. Новую платформу достаточно зарегистрировать в composition root.

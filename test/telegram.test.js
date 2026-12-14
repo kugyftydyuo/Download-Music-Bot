@@ -33,6 +33,27 @@ test('v2 Telegram API sends structured parameters and streams a local file', asy
   await gateway.close();
 });
 
+test('photos are uploaded via sendPhoto as JPEG with the repeat keyboard and no duration', async (t) => {
+  await mkdir('work', { recursive: true });
+  const directory = await mkdtemp(path.resolve('work', 'telegram-photo-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const file = path.join(directory, 'photo.jpg');
+  await writeFile(file, 'synthetic-photo-payload');
+  const api = new Api('test-token', { maxRetries: 0, fetch: async (url, init) => {
+    assert(url.endsWith('/sendPhoto'));
+    const body = await new Response(init.body).text();
+    assert.match(body, /image\/jpeg/);
+    assert.match(body, /synthetic-photo-payload/);
+    assert.match(body, /download_again/);
+    assert.doesNotMatch(body, /duration/);
+    return response({ message_id: 1 });
+  } });
+  const gateway = new TelegramGateway(api, scheduler());
+  await gateway.sendMedia(123, { path: file, kind: 'photo' }, undefined,
+    { inline_keyboard: [[{ text: 'Again', callback_data: 'download_again' }]] });
+  await gateway.close();
+});
+
 test('ambiguous network failure is not retried by library or gateway', async () => {
   let attempts = 0;
   const api = new Api('test-token', { maxRetries: 0, fetch: async () => { attempts += 1; throw new TypeError('network'); } });

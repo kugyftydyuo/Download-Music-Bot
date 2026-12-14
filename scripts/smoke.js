@@ -31,6 +31,15 @@ try {
 
     console.log(`${kind}: OK (${media.size} байт)`);
   }
+
+  const photoPath = path.join(directory, 'photo.png');
+  await runProcess(config.ffmpegPath, [
+    '-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-i', sourcePath,
+    '-frames:v', '1', '-update', '1', photoPath,
+  ], { timeoutMs: 15000 });
+  const photo = await converter.convert({ path: photoPath, inputFormat: 'png_pipe' }, 'photo', directory);
+  assert(photo.size > 0 && photo.path.endsWith('.jpg'));
+  console.log(`photo: OK (${photo.size} байт)`);
 } catch (error) {
   console.error(`Проверка FFmpeg не пройдена. Код: ${errorCode(error)}`);
   process.exitCode = 1;
