@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { loadConfig } from '../src/config/index.js';
 import { InstagramProvider } from '../src/platforms/instagram/provider.js';
+import { PinterestProvider } from '../src/platforms/pinterest/provider.js';
 import { TiktokProvider } from '../src/platforms/tiktok/provider.js';
 import { DownloadJobService } from '../src/services/download-job.js';
 import { MediaConverter } from '../src/services/media-converter.js';
@@ -35,6 +36,95 @@ async function temp(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('Pinterest resolves short links and selects MP4 for both video and audio', async t => {
+  const directory = await temp(t);
+  const source = 'https://v.pinimg.com/video.mp4';
+  const pin = { id: '123', videos: { video_list: { V_720P: { url: source } } } };
+  const provider = new PinterestProvider(config, async (link, init) => {
+    assert.equal(init.redirect, 'manual');
+    if (link === 'https://pin.it/abc') return Response.redirect('https://api.pinterest.com/url_shortener/abc/redirect/', 308);
+    if (link === 'https://api.pinterest.com/url_shortener/abc/redirect/') {
+      return Response.redirect('https://www.pinterest.com/pin/123/sent/?x=1', 302);
+    }
+    if (link === source) return new Response(mp4);
+    assert.equal(JSON.parse(new URL(link).searchParams.get('data')).options.id, '123');
+    return Response.json({ resource_response: { data: pin } });
+  });
+  for (const kind of ['video', 'audio']) {
+    const post = await provider.download({ url: 'https://pin.it/abc', directory, kind });
+    assert.equal((await post.items[0]()).kind, 'video');
+  }
+});
+
+test('Pinterest HLS pairs CMAF tracks and skips video downloads for MP3', async t => {
+  const directory = await temp(t);
+  const base = 'https://v1.pinimg.com/videos/iht/hls/';
+  const url = 'https://ru.pinterest.com/pin/791507703304456159/';
+  const video = { video_list: { V_HLSV3_MOBILE: { url: base + 'master.m3u8', duration: 9800 } } };
+  const pin = { id: '791507703304456159', story_pin_data: { pages: [{ blocks: [{ video }] }] } };
+  const track = file => [
+    '#EXTM3U', '#EXT-X-MAP:URI="' + file + '",BYTERANGE="974@0"',
+    '#EXTINF:2', '#EXT-X-BYTERANGE:97377@1086', file,
+    '#EXTINF:2', '#EXT-X-BYTERANGE:82018@98463', file, '#EXT-X-ENDLIST',
+  ].join('\n');
+  const audio = Buffer.concat([mp4, Buffer.from('audio')]);
+  const files = {
+    'master.m3u8': [
+      '#EXTM3U', '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio1",URI="sound.m3u8"',
+      '#EXT-X-STREAM-INF:RESOLUTION=360x640,AUDIO="audio1"', 'low.m3u8',
+      '#EXT-X-STREAM-INF:RESOLUTION=720x1280,AUDIO="audio1"', 'best.m3u8',
+      '#EXT-X-STREAM-INF:RESOLUTION=1080x1920,AUDIO="audio1"', 'large.m3u8',
+    ].join('\n'),
+    'best.m3u8': track('clip.cmfv'), 'sound.m3u8': track('sound.cmfa'),
+    'clip.cmfv': mp4, 'sound.cmfa': audio,
+  };
+  const requests = [];
+  const provider = new PinterestProvider(config, async (link, init) => {
+    assert.equal(init.redirect, 'manual');
+    if (link.includes('/resource/PinResource/')) return Response.json({ resource_response: { data: pin } });
+    requests.push(link);
+    return new Response(files[link.slice(base.length)]);
+  });
+  const load = async kind => (await provider.download({ url, directory, kind })).items[0]();
+  const source = await load('video');
+  assert.deepEqual(await readFile(source.path), mp4);
+  assert.deepEqual(await readFile(source.audioPath), audio);
+  requests.length = 0;
+  const sound = await load('audio');
+  assert.deepEqual(await readFile(sound.path), audio);
+  assert.deepEqual(requests, ['master.m3u8', 'sound.m3u8', 'sound.cmfa'].map(file => base + file));
+
+  files['sound.m3u8'] = track('https://example.org/other.cmfa');
+  await assert.rejects(load('audio'), { code: 'MEDIA_UNAVAILABLE' });
+  files['master.m3u8'] = files['master.m3u8'].replace('sound.m3u8', '//example.org/other.m3u8');
+  await assert.rejects(load('video'), { code: 'MEDIA_UNAVAILABLE' });
+  assert.ok(requests.every(link => link.startsWith(base)));
+});
+
+test('Pinterest photos have no audio and only use trusted media hosts', async t => {
+  const directory = await temp(t);
+  const orig = { url: 'https://i.pinimg.com/photo.jpg' };
+  const pin = { id: '123', images: { orig } };
+  const provider = new PinterestProvider(config, async link => link === orig.url ? new Response(jpeg)
+    : Response.json({ resource_response: { data: pin } }));
+  const args = { url: 'https://www.pinterest.com/pin/123/', directory, kind: 'video' };
+  const post = await provider.download(args);
+  assert.equal((await post.items[0]()).kind, 'photo');
+  await assert.rejects(provider.download({ ...args, kind: 'audio' }), { code: 'NO_AUDIO' });
+  orig.url = 'https://pinimg.com.example.org/photo.jpg';
+  await assert.rejects(provider.download(args), { code: 'MEDIA_UNAVAILABLE' });
+});
+
+test('Pinterest rejects external redirects before following them', async () => {
+  const requests = [];
+  const provider = new PinterestProvider(config, async link => {
+    requests.push(link);
+    return Response.redirect('https://example.org/pin/123/');
+  });
+  await assert.rejects(provider.download({ url: 'https://pin.it/abc' }), { code: 'MEDIA_UNAVAILABLE' });
+  assert.deepEqual(requests, ['https://pin.it/abc']);
+});
 
 test('Instagram accepts only HTTPS post and reel links and strips tracking', () => {
   const p = new InstagramProvider(config);

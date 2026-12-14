@@ -29,13 +29,21 @@ export class MediaConverter {
     const options = { signal, timeoutMs: this.config.processTimeoutMs };
     const input = source.inputFormat ? ['-protocol_whitelist', 'file', '-f', source.inputFormat] : [];
     const args = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-threads', '1',
-      ...input, '-i', source.path, '-map_metadata', '-1', '-map_chapters', '-1'];
+      ...input, '-i', source.path];
+    if (source.audioPath) args.push(...input, '-i', source.audioPath);
+    args.push('-map_metadata', '-1', '-map_chapters', '-1');
 
     // У файлов из CDN нет надёжных метаданных. До обработки проверяем фактические дорожки.
     const original = source.inputFormat ? await this.#probe(source.path, options, input) : undefined;
     if (original) {
+      if (source.audioPath) {
+        original.audio = (await this.#probe(source.audioPath, options, input)).audio;
+        if (!original.audio) throw new AppError('FORMAT_UNAVAILABLE');
+      }
       const { video, audio, duration } = original;
-      if (!video?.width || !video.height || video.width * video.height > 50_000_000) throw new AppError('FORMAT_UNAVAILABLE');
+      if (kind !== 'audio' && (!video?.width || !video.height || video.width * video.height > 50_000_000)) {
+        throw new AppError('FORMAT_UNAVAILABLE');
+      }
       if (kind !== 'photo' && (!Number.isFinite(duration) || duration <= 0)) throw new AppError('FORMAT_UNAVAILABLE');
       if (kind === 'audio' && !audio) throw new AppError('NO_AUDIO');
     }
@@ -43,10 +51,11 @@ export class MediaConverter {
     if (kind === 'photo') {
       // Убираем метаданные, сохраняем пропорции и ограничиваем размер для sendPhoto.
       const filter = "scale='min(2560,iw)':'min(2560,ih)':force_original_aspect_ratio=decrease," +
-        "pad='max(iw,ceil(ih/20))':'max(ih,ceil(iw/20))':(ow-iw)/2:(oh-ih)/2";
+        // При субдискретизации 4:2:0 pad округляет нечётный размер вниз.
+        "format=yuvj420p,pad='2*ceil(max(iw,ih/20)/2)':'2*ceil(max(ih,iw/20)/2)':(ow-iw)/2:(oh-ih)/2";
       args.push('-map', '0:v:0', '-frames:v', '1', '-vf', filter, '-c:v', 'mjpeg', '-q:v', '2', '-threads', '1', '-update', '1');
     } else if (kind === 'video') {
-      args.push('-map', '0:v:0', '-map', original ? '0:a:0?' : '0:a:0');
+      args.push('-map', '0:v:0', '-map', source.audioPath ? '1:a:0' : original ? '0:a:0?' : '0:a:0');
       const video = original?.video;
       const limit = this.config.maxVideoHeight;
       if (video && (video.codec_name !== 'h264' || Math.min(video.width, video.height) > limit)) {

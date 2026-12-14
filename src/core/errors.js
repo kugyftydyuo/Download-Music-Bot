@@ -10,8 +10,8 @@ export class AppError extends Error {
 }
 
 const ru = {
-  INVALID_URL: `<tg-emoji emoji-id=${emojis.link}>👍</tg-emoji> Отправь одну HTTPS-ссылку на публикацию в TikTok или Instagram.`,
-  UNSUPPORTED_PLATFORM: `<tg-emoji emoji-id=${emojis.no_light}>👍</tg-emoji> Эта платформа не поддерживается. Пришли ссылку из TikTok или Instagram.`,
+  INVALID_URL: `<tg-emoji emoji-id=${emojis.link}>👍</tg-emoji> Отправь одну HTTPS-ссылку на публикацию в TikTok, Instagram или Pinterest.`,
+  UNSUPPORTED_PLATFORM: `<tg-emoji emoji-id=${emojis.no_light}>👍</tg-emoji> Эта платформа не поддерживается. Пришли ссылку из TikTok, Instagram или Pinterest.`,
   UNSUBSCRIBED: `<tg-emoji emoji-id=${emojis.cross}>👍</tg-emoji> Сначала подпишись на все каналы и нажми <tg-emoji emoji-id=${emojis.check}>👍</tg-emoji> Проверить.`,
   SUBSCRIPTION_UNAVAILABLE: `<tg-emoji emoji-id=${emojis.stop}>👍</tg-emoji> Сейчас не удалось проверить подписку. Попробуй чуть позже.`,
   QUEUE_FULL: `<tg-emoji emoji-id=${emojis.no_man}>👍</tg-emoji> Очередь заполнена. Попробуй через несколько минут.`,
@@ -40,8 +40,8 @@ const ru = {
 };
 
 const en = {
-  INVALID_URL: `<tg-emoji emoji-id=${emojis.link}>👍</tg-emoji> Send one HTTPS link to a TikTok or Instagram post.`,
-  UNSUPPORTED_PLATFORM: `<tg-emoji emoji-id=${emojis.no_light}>👍</tg-emoji> This platform is not supported. Send a TikTok or Instagram link.`,
+  INVALID_URL: `<tg-emoji emoji-id=${emojis.link}>👍</tg-emoji> Send one HTTPS link to a TikTok, Instagram or Pinterest post.`,
+  UNSUPPORTED_PLATFORM: `<tg-emoji emoji-id=${emojis.no_light}>👍</tg-emoji> This platform is not supported. Send a TikTok, Instagram or Pinterest link.`,
   UNSUBSCRIBED: `<tg-emoji emoji-id=${emojis.cross}>👍</tg-emoji> Join all the channels first, then tap <tg-emoji emoji-id=${emojis.check}>👍</tg-emoji> Check.`,
   SUBSCRIPTION_UNAVAILABLE: `<tg-emoji emoji-id=${emojis.stop}>👍</tg-emoji> I couldn't verify your subscription. Try again later.`,
   QUEUE_FULL: `<tg-emoji emoji-id=${emojis.no_man}>👍</tg-emoji> The queue is full. Try again in a few minutes.`,

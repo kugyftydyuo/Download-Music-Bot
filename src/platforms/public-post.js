@@ -43,7 +43,7 @@ export function readPostPage(url, options) {
   });
 }
 
-function allowed(url, domains) {
+export function allowed(url, domains) {
   if (typeof url !== 'string' || !URL.canParse(url)) return false;
   const u = new URL(url);
   return u.protocol === 'https:' && !u.port && !u.username && !u.password &&
@@ -52,7 +52,7 @@ function allowed(url, domains) {
 
 function mediaFormat(chunk, kind) {
   const signature = Buffer.from(chunk.subarray(0, 12));
-  if (kind === 'video' && signature.toString('ascii', 4, 8) === 'ftyp') return 'mov';
+  if ((kind === 'video' || kind === 'audio') && signature.toString('ascii', 4, 8) === 'ftyp') return 'mov';
   if (kind === 'photo') {
     if (signature.readUIntBE(0, 3) === 0xffd8ff) return 'jpeg_pipe';
     if (signature.readUInt32BE(0) === 0x89504e47) return 'png_pipe';
@@ -64,9 +64,9 @@ function mediaFormat(chunk, kind) {
 
 async function downloadItem(item, options) {
   const { config, directory, signal } = options;
-  const file = path.join(directory, 'post-media.bin');
+  const file = path.join(directory, item.kind === 'audio' ? 'post-audio.bin' : 'post-media.bin');
   const maxBytes = Math.min(config.maxUploadBytes * 2, Math.floor(config.maxJobDiskBytes / 2),
-    item.kind === 'photo' ? 20_000_000 : Infinity);
+    item.kind === 'photo' ? 20_000_000 : item.kind === 'audio' ? config.maxUploadBytes : Infinity);
   let lastError;
   for (const url of item.urls) {
     throwIfAborted(signal);
@@ -92,7 +92,19 @@ async function downloadItem(item, options) {
   throw lastError;
 }
 
-// Загрузчики вызываются последовательно. На диске остаётся только один исходник за раз.
+async function downloadTracks(item, options) {
+  const { video, audio } = await item.resolveTracks(item.urls[0], options);
+  const load = (kind, url) => {
+    if (!allowed(url, options.domains)) throw new AppError('MEDIA_UNAVAILABLE');
+    return downloadItem({ kind, urls: [url] }, options);
+  };
+  if (options.kind === 'audio' && audio) return load('audio', audio);
+  const source = await load('video', video);
+  if (audio) source.audioPath = (await load('audio', audio)).path;
+  return source;
+}
+
+// Загружаем дорожки одной публикации за раз.
 export function preparePost(items, options) {
   if (!items.length) throw new AppError('MEDIA_UNAVAILABLE');
   const selected = options.kind === 'audio' ? items.filter(item => item.kind === 'video') : items;
@@ -103,7 +115,8 @@ export function preparePost(items, options) {
       const urls = item.urls.filter(url => allowed(url, options.domains)).slice(0, 3);
       if (!urls.length) throw new AppError('MEDIA_UNAVAILABLE');
       if (item.duration > options.config.maxDuration) throw new AppError('TOO_LONG');
-      return () => downloadItem({ ...item, urls }, options);
+      const load = item.resolveTracks ? downloadTracks : downloadItem;
+      return () => load({ ...item, urls }, options);
     }),
   };
 }
