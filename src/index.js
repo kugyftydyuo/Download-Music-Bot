@@ -8,6 +8,7 @@ import { TelegramGateway } from './infrastructure/telegram.js';
 import { TempStorage } from './infrastructure/temp-storage.js';
 import { checkDependencies } from './infrastructure/dependencies.js';
 import { ChannelStore } from './services/channels.js';
+import { openClickCounter } from './services/clicks.js';
 import { LanguageStore } from './services/languages.js';
 import { SubscriptionService, verifyBotChannels } from './services/subscriptions.js';
 import { MediaConverter } from './services/media-converter.js';
@@ -108,7 +109,10 @@ async function main() {
   // Composition root: подключение новой платформы не меняет обработчики и очередь.
   const registry = new PlatformRegistry([new YoutubeProvider(config), new TiktokProvider(config), new InstagramProvider(config), new PinterestProvider(config)]);
 
-  handlers = registerHandlers({ bot, telegram, config, channels, subscriptions, queue, registry, jobs, logger, languages });
+  const clicks = await openClickCounter('./data/clicks.json', logger).catch(error => {
+    logger.warn('click_load_failed', { code: error.code });
+  });
+  handlers = registerHandlers({ clicks, bot, telegram, config, channels, subscriptions, queue, registry, jobs, logger, languages });
 
   bot.catch((error) => { logger.warn('middleware_failed', { code: errorCode(error) }); });
 

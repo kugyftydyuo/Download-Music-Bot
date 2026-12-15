@@ -1,3 +1,7 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { openClickCounter } from '../src/services/clicks.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Bot } from 'node-telegram-bot-api';
@@ -11,7 +15,7 @@ import { TiktokProvider } from '../src/platforms/tiktok/provider.js';
 import { InstagramProvider } from '../src/platforms/instagram/provider.js';
 import { AppError } from '../src/core/errors.js';
 
-function fixture({ languageCode, channels = [{ id: '@channel', title: 'Канал', titleEn: 'Channel', url: 'https://t.me/channel' }] } = {}) {
+function fixture({ clicks, languageCode, channels = [{ id: '@channel', title: 'Канал', titleEn: 'Channel', url: 'https://t.me/channel' }] } = {}) {
   const bot = new Bot('test-token');
   let updateId = 0;
   const sent = [];
@@ -28,7 +32,7 @@ function fixture({ languageCode, channels = [{ id: '@channel', title: 'Кана�
   const config = loadConfig({}, { requireToken: false });
   const queue = new JobQueue({ concurrency: 1, maxQueueSize: 2 });
   const handlers = registerHandlers({
-    bot, telegram, config, queue, subscriptions,
+    clicks, bot, telegram, config, queue, subscriptions,
     channels: { snapshot: { channels } },
     registry: new PlatformRegistry([new YoutubeProvider(config), new TiktokProvider(config), new InstagramProvider(config)]),
     jobs: { async execute(job) { executed.push(job); } },
@@ -148,4 +152,25 @@ test('TikTok link uses the same subscription gate and selected mode', async () =
   assert.equal(f.executed[0].kind, 'video');
   await f.handlers.close();
   await f.queue.close();
+});
+
+test('mode clicks persist independently across restarts', async t => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'bot-clicks-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'clicks.json');
+  const clicks = await openClickCounter(file, console);
+  const read = async () => JSON.parse(await readFile(file, 'utf8'));
+  assert.deepEqual(await read(), { mp4: 0, mp3: 0 });
+  const f = fixture({ clicks });
+  f.subscribe();
+  await f.callback('mode:video');
+  await f.callback('mode:video');
+  await f.callback('download_again');
+  await f.callback('mode:audio');
+  await f.handlers.close();
+  assert.deepEqual(await read(), { mp4: 2, mp3: 1 });
+  const restored = await openClickCounter(file, console);
+  restored.increment('mp3');
+  await restored.idle();
+  assert.deepEqual(await read(), { mp4: 2, mp3: 2 });
 });

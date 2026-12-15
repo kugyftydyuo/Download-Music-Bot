@@ -7,7 +7,7 @@ import { commands, texts, languageButton, languagePrompt } from './texts.js';
 import { UpdateGuard } from './update-guard.js';
 
 export function registerHandlers({ bot, telegram, config, channels, subscriptions, queue, registry, jobs, logger,
-  languages = new LanguageStore() }) {
+  clicks, languages = new LanguageStore() }) {
   const sessions = new TtlStore({ ttlMs: config.sessionTtlMs });
   const cooldowns = new TtlStore({ ttlMs: config.userCooldownMs });
   const guard = new UpdateGuard();
@@ -122,6 +122,7 @@ export function registerHandlers({ bot, telegram, config, channels, subscription
     }
 
     if (['mode:video', 'mode:audio'].includes(query.data)) {
+
       await subscriptions.assertAccess(user.id);
       const kind = query.data.slice(5);
       sessions.set(user.id, kind);
@@ -143,6 +144,8 @@ export function registerHandlers({ bot, telegram, config, channels, subscription
 
   bot.on('callback_query', ({ callbackQuery: query }) => {
     if (query.message?.chat?.type !== 'private' || !query.from || query.from.is_bot) return;
+    if (query.data === 'mode:video') clicks?.increment('mp4');
+    if (query.data === 'mode:audio') clicks?.increment('mp3');
     dispatch(query.from, query.message.chat.id, () => handleCallback(query));
   });
 
@@ -150,6 +153,7 @@ export function registerHandlers({ bot, telegram, config, channels, subscription
     idle: () => guard.idle(),
     async close() {
       await guard.close();
+      await clicks?.idle();
     },
   };
 }
