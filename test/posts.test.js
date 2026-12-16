@@ -139,6 +139,22 @@ test('Instagram accepts only HTTPS post and reel links and strips tracking', () 
   }
 });
 
+test('Instagram resolves share links only to validated Instagram posts', async () => {
+  const share = 'https://www.instagram.com/share/D9mEBVuQG';
+  const requests = [];
+  const p = instagram(embed(video), requests, () => new Response(null, {
+    status: 302, headers: { location: '/reel/A_b-12/?knvt=123' }
+  }));
+  await p.download({ url: share + '/?tracking=1', kind: 'video' });
+  assert.deepEqual(requests, [share, url + 'embed/']);
+  for (const location of ['https://example.org/p/abc/', share, '/accounts/login/']) {
+    const calls = [];
+    const provider = instagram('', calls, () => new Response(null, { status: 302, headers: { location } }));
+    await assert.rejects(provider.download({ url: share, kind: 'video' }), { code: 'INSTAGRAM_UNAVAILABLE' });
+    assert.deepEqual(calls, [share]);
+  }
+});
+
 test('Instagram reports copyright restrictions for a visible reel without a video URL', async () => {
   const requests = [];
   const html = embed({ is_video: true, display_url: video.display_url }, { copyright_blocked: true });

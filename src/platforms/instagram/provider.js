@@ -1,8 +1,9 @@
-import { AppError } from '../../core/errors.js';
+import { AppError, throwIfAborted } from '../../core/errors.js';
 import { preparePost, readPostPage } from '../public-post.js';
 
 const hosts = new Set(['instagram.com', 'www.instagram.com', 'm.instagram.com']);
 const domains = ['cdninstagram.com', 'fbcdn.net'];
+const sharePrefix = 'https://www.instagram.com/share/';
 
 function parseMedia(html, code) {
   const type = html.match(/\bdata-media-type="([^"]+)"/)?.[1];
@@ -44,13 +45,35 @@ export class InstagramProvider {
     if (!this.supports(url) || url.protocol !== 'https:' || url.username || url.password || url.port) {
       throw new AppError('INVALID_URL');
     }
+    const share = /^\/share\/([\w-]{1,28})\/?$/.exec(url.pathname);
+    if (share) return sharePrefix + share[1];
     const match = /^\/(?:[\w.]{1,30}\/)?(reels?|p|tv)\/([\w-]{1,28})\/?$/.exec(url.pathname);
     if (!match) throw new AppError('INVALID_URL');
     return 'https://www.instagram.com/' + (match[1] === 'reels' ? 'reel' : match[1]) + '/' + match[2] + '/';
   }
 
+  async expand(link, signal) {
+    const timeout = AbortSignal.timeout(this.config.processTimeoutMs);
+    try {
+      const response = await this.fetcher(link, {
+        redirect: 'manual', signal: signal ? AbortSignal.any([signal, timeout]) : timeout
+      });
+      await response.body?.cancel();
+      const location = response.headers.get('location');
+      if (location && response.status >= 300 && response.status < 400) {
+        const target = this.normalize(new URL(location, link));
+        if (!target.startsWith(sharePrefix)) return target;
+      }
+    } catch {
+      throwIfAborted(signal);
+      if (timeout.aborted) throw new AppError('TIMEOUT');
+    }
+    throw new AppError('INSTAGRAM_UNAVAILABLE');
+  }
+
   async download({ url, kind, directory, signal }) {
-    const canonical = this.normalize(new URL(url));
+    let canonical = this.normalize(new URL(url));
+    if (canonical.startsWith(sharePrefix)) canonical = await this.expand(canonical, signal);
     const code = canonical.split('/').at(-2);
     const options = { config: this.config, fetcher: this.fetcher, directory, signal, kind, domains, title: 'Instagram ' + code };
     const html = await readPostPage('https://www.instagram.com/p/' + code + '/embed/', options);
