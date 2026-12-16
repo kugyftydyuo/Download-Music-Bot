@@ -122,7 +122,6 @@ export function registerHandlers({ bot, telegram, config, channels, subscription
     }
 
     if (['mode:video', 'mode:audio'].includes(query.data)) {
-
       await subscriptions.assertAccess(user.id);
       const kind = query.data.slice(5);
       sessions.set(user.id, kind);

@@ -18,8 +18,8 @@ const mp4 = Buffer.from('000000206674797069736f6d', 'hex');
 const image = { is_video: false, display_url: cdn + 'a.jpg' };
 const video = { is_video: true, display_url: cdn + 'cover.jpg', video_url: cdn + 'b.mp4' };
 
-function embed(media) {
-  const data = { gql_data: { shortcode_media: { shortcode: 'A_b-12', ...media } } };
+function embed(media, context = {}) {
+  const data = { context, gql_data: { shortcode_media: { shortcode: 'A_b-12', ...media } } };
   return '<script>' + JSON.stringify({ contextJSON: JSON.stringify(data) }) + '</script>';
 }
 function instagram(html, requests = [], respond = link => new Response(link.endsWith('.mp4') ? mp4 : jpeg)) {
@@ -137,6 +137,15 @@ test('Instagram accepts only HTTPS post and reel links and strips tracking', () 
     'https://instagram.com/p/foo/extra', 'https://instagram.com/p/a%2Fb']) {
     assert.throws(() => p.normalize(new URL(link)), { code: 'INVALID_URL' });
   }
+});
+
+test('Instagram reports copyright restrictions for a visible reel without a video URL', async () => {
+  const requests = [];
+  const html = embed({ is_video: true, display_url: video.display_url }, { copyright_blocked: true });
+  const platform = instagram(html, requests);
+  await assert.rejects(platform.download({ url: url.replace('/p/', '/reel/') + '?fqnt=abc', kind: 'video' }),
+    { code: 'INSTAGRAM_COPYRIGHT_BLOCKED' });
+  assert.deepEqual(requests, [url + 'embed/']);
 });
 
 test('Instagram uses only a verified photo, never a video cover or audio for a photo', async (t) => {

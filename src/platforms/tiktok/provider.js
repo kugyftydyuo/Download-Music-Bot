@@ -21,8 +21,8 @@ function classify(error) {
 export function selectTiktokVideo(formats, config, duration, kind = 'video') {
   const videos = formats.filter((f) => f.format_id != null && /^[\w.-]+$/.test(String(f.format_id)) && f.ext === 'mp4' &&
     /^(?:aac|mp4a)/.test(f.acodec ?? '') && f.has_drm !== true && Number(f.width) > 0 && Number(f.height) > 0);
-  const candidates = videos.filter((f) => /^(?:h264|avc1)/.test(f.vcodec ?? '') &&
-    Math.min(f.width, f.height) <= config.maxVideoHeight)
+  const compatible = videos.filter((f) => /^(?:h264|avc1)/.test(f.vcodec ?? ''));
+  const candidates = compatible.filter((f) => Math.min(f.width, f.height) <= config.maxVideoHeight)
     .sort((a, b) => b.width * b.height - a.width * a.height || (b.tbr || 0) - (a.tbr || 0));
   const estimate = (f) => Number(f.filesize || f.filesize_approx) || Number(f.tbr || 0) * 1000 / 8 * duration;
   const fitting = candidates.find((f) => estimate(f) > 0 && estimate(f) <= config.maxUploadBytes * 0.9);
@@ -36,7 +36,13 @@ export function selectTiktokVideo(formats, config, duration, kind = 'video') {
     const fallback = alternatives.filter((f) => estimate(f) > 0 && estimate(f) <= config.maxUploadBytes * 2)
       .sort((a, b) => estimate(a) - estimate(b))[0] ?? alternatives.find((f) => !estimate(f));
     if (fallback) return String(fallback.format_id);
-  } else if (!candidates.length) throw new AppError('FORMAT_UNAVAILABLE');
+  } else {
+    if (!compatible.length) throw new AppError('FORMAT_UNAVAILABLE');
+    // Если готовой версии нет, уменьшаем ближайшее большее разрешение в FFmpeg.
+    const larger = compatible.filter(f => Math.min(f.width, f.height) > config.maxVideoHeight &&
+      estimate(f) <= config.maxUploadBytes).sort((a, b) => a.width * a.height - b.width * b.height);
+    if (larger.length) return String(larger[0].format_id);
+  }
   throw new AppError('TOO_LARGE');
 }
 
@@ -140,6 +146,6 @@ export class TiktokProvider {
     const details = await stat(resolved);
     if (!details.isFile() || !details.size) throw new AppError('DOWNLOAD_FAILED');
     if (details.size > maxBytes || (kind === 'video' && details.size > this.config.maxUploadBytes)) throw new AppError('TOO_LARGE');
-    return { path: resolved, title: String(info.title || 'TikTok').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 200), duration, format };
+    return { path: resolved, inputFormat: 'mov', title: String(info.title || 'TikTok').replace(/[\u0000-\u001f\u007f]/g, '').slice(0, 200), duration, format };
   }
 }

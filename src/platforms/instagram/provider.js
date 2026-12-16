@@ -18,7 +18,8 @@ function parseMedia(html, code) {
   try { data = JSON.parse(JSON.parse(raw)); }
   catch { throw new AppError('INSTAGRAM_UNAVAILABLE'); }
   const media = data?.gql_data?.shortcode_media;
-  if (!media || media.shortcode !== code || data.context?.copyright_blocked) throw new AppError('MEDIA_UNAVAILABLE');
+  if (data?.context?.copyright_blocked) throw new AppError('INSTAGRAM_COPYRIGHT_BLOCKED');
+  if (!media || media.shortcode !== code) throw new AppError('MEDIA_UNAVAILABLE');
 
   const edges = media.edge_sidecar_to_children?.edges;
   const carousel = type === 'GraphSidecar' || media.__typename === 'GraphSidecar' || Array.isArray(edges);

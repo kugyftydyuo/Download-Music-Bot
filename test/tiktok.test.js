@@ -42,6 +42,13 @@ test('registry dispatches TikTok and keeps YouTube routing', () => {
   ]) assert.throws(() => registry.resolve(url));
 });
 
+test('TikTok falls back to a 1080p source for downscaling only when needed', () => {
+  const play = { format_id: 'play', ext: 'mp4', vcodec: 'h264', acodec: 'aac', width: 1920, height: 1080 };
+  const limits = { ...config, maxVideoHeight: 720 };
+  assert.equal(selectTiktokVideo([play], limits, 10), 'play');
+  assert.equal(selectTiktokVideo([play, formats[2]], limits, 10), 'small');
+});
+
 test('TikTok chooses compatible portrait video within byte budget', () => {
   assert.equal(selectTiktokVideo(formats, config, 10), 'small');
   assert.throws(() => selectTiktokVideo([formats[0]], config, 10), { code: 'FORMAT_UNAVAILABLE' });
@@ -73,6 +80,7 @@ for (const kind of ['video', 'audio']) {
     });
     const media = await provider.download({ url: 'https://vm.tiktok.com/ABC123/', kind, directory });
     assert.equal(media.duration, 10);
+    assert.equal(media.inputFormat, 'mov');
     assert.equal(media.title, 'TikTok test');
     assert.equal(media.format, 'small');
     assert.equal(calls.length, 2);
